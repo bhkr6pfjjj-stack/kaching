@@ -8,6 +8,7 @@ const DEF = {
   sound: 'caisse', vibrate: true, icon: '', customSound: '', customName: '', appName: '',
   mode: 'single', duration: 10, count: 20, pacing: 'variable',
   baseTotal: 0, baseOrders: 0, sessions: 1240, delta: 18, accent: '#3ddc84',
+  slots: [], plan: { day: '', items: [] },
   day: '', orders: []
 };
 let S = Object.assign({}, DEF);
@@ -121,6 +122,63 @@ function stopSession() {
 }
 function renderGo() { const b = $('#btnGo'); b.classList.remove('stop'); b.textContent = S.mode === 'single' ? 'Envoyer une notification' : 'Lancer la session'; }
 
+// ---- Créneaux programmés (tournent tant que l'app est ouverte)
+const DAYS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];           // index 0 = lundi
+const dow = d => (d.getDay() + 6) % 7;
+const hm = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
+function slotTimes(sl) { // minutes -> horodatages du jour, en ms
+  const base = new Date(); base.setHours(0, 0, 0, 0);
+  let a = hm(sl.start), b = hm(sl.end); if (b <= a) b = a + 1;
+  const span = (b - a) * 60000, t0 = base.getTime() + a * 60000, n = Math.max(1, Math.min(200, +sl.count || 1)), out = [];
+  if (sl.pacing === 'linear') for (let i = 0; i < n; i++) out.push(t0 + span * (i + 0.5) / n);
+  else { let left = n; while (left > 0) { const size = Math.min(left, 1 + Math.floor(Math.random() * 3)), st = Math.random() * span; for (let i = 0; i < size; i++) out.push(t0 + Math.min(span - 1, st + i * (1500 + Math.random() * 6000))); left -= size; } }
+  return out;
+}
+function buildPlan() {
+  const d = dow(new Date()), items = [];
+  S.slots.forEach(sl => { if (sl.on && sl.days.includes(d)) slotTimes(sl).forEach(t => items.push({ t: Math.round(t), id: sl.id })); });
+  items.sort((x, y) => x.t - y.t);
+  const now = Date.now(); // ce qui est déjà passé ne sera pas rattrapé
+  S.plan = { day: today(), items: items.filter(i => i.t > now) }; save();
+}
+function planTick() {
+  if (S.plan.day !== today()) { if (S.day !== today()) { S.day = today(); S.orders = []; } buildPlan(); renderDash(); renderSlots(); }
+  const now = Date.now(); let fired = 0, changed = false;
+  while (S.plan.items.length && S.plan.items[0].t <= now) {
+    const it = S.plan.items.shift(); changed = true;
+    if (now - it.t < 90000 && fired < 5) { fire(); fired++; } // en retard de plus de 90 s : ignorée
+  }
+  if (changed) { save(); renderSlots(); }
+}
+function renderSlots() {
+  const box = $('#slotList'); box.innerHTML = '';
+  if (!S.slots.length) box.innerHTML = '<div class="empty">Aucun créneau programmé.</div>';
+  S.slots.forEach(sl => {
+    const r = document.createElement('div'); r.className = 'row' + (sl.on ? '' : ' off');
+    r.innerHTML = '<div><div class="who"></div><small></small></div><div class="acts"><button data-a="t"></button><button data-a="d">Suppr.</button></div>';
+    r.querySelector('.who').textContent = sl.start + ' à ' + sl.end + ' · ' + sl.count + ' notif' + (sl.count > 1 ? 's' : '');
+    r.querySelector('small').textContent = (sl.days.length === 7 ? 'Tous les jours' : sl.days.map(i => ['lun', 'mar', 'mer', 'jeu', 'ven', 'sam', 'dim'][i]).join(', ')) + ' · ' + (sl.pacing === 'linear' ? 'régulier' : 'par rafales');
+    r.querySelector('[data-a=t]').textContent = sl.on ? 'Actif' : 'En pause';
+    r.querySelector('[data-a=t]').onclick = () => { sl.on = !sl.on; buildPlan(); renderSlots(); };
+    r.querySelector('[data-a=d]').onclick = () => { S.slots = S.slots.filter(x => x !== sl); buildPlan(); renderSlots(); };
+    box.append(r);
+  });
+  const nx = S.plan.items[0];
+  $('#slotNext').textContent = !S.slots.length ? '' : nx ? 'Prochaine notification programmée : ' + new Date(nx.t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + ' · ' + S.plan.items.length + ' restantes aujourd\'hui' : 'Plus rien de programmé aujourd\'hui.';
+}
+function bindSlots() {
+  const days = $('#slDays');
+  DAYS.forEach((d, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = d; b.dataset.i = i; b.className = 'on'; b.onclick = () => b.classList.toggle('on'); days.append(b); });
+  $('#slAdd').addEventListener('click', () => {
+    audio();
+    const start = $('#slStart').value, end = $('#slEnd').value, sel = [...days.children].filter(b => b.classList.contains('on')).map(b => +b.dataset.i);
+    if (!start || !end || hm(end) <= hm(start)) return alert('L\'heure de fin doit être après l\'heure de début.');
+    if (!sel.length) return alert('Choisis au moins un jour.');
+    S.slots.push({ id: Date.now(), start, end, count: Math.max(1, Math.min(200, +$('#slCount').value || 1)), days: sel, pacing: $('#slPacing').value, on: true });
+    S.slots.sort((x, y) => hm(x.start) - hm(y.start)); buildPlan(); renderSlots();
+  });
+}
+
 // ---- Rendu
 function renderDash(bump) {
   document.documentElement.style.setProperty('--acc', S.accent);
@@ -205,4 +263,6 @@ function bind() {
   });
 }
 bind(); renderDash(); renderPreview(); setInterval(renderPreview, 30000);
+bindSlots(); if (S.plan.day !== today()) buildPlan(); renderSlots(); setInterval(planTick, 3000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) planTick(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

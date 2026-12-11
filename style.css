@@ -58,3 +58,8 @@ textarea{resize:none}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:rgba(11,13,12,.92);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-top:1px solid var(--line);padding:8px 8px calc(env(safe-area-inset-bottom) + 8px)}
 nav button{flex:1;background:none;border:0;color:var(--mut);font:inherit;font-size:13px;padding:10px 4px;border-radius:10px}
 nav button.on{color:var(--acc);font-weight:600}
+.days{display:flex;gap:6px}.days button{flex:1;background:#0e1110;border:1px solid var(--line);color:var(--mut);border-radius:8px;padding:9px 0;font:inherit}
+.days button.on{background:var(--acc);color:#06130c;border-color:var(--acc);font-weight:600}
+#slotList .row{align-items:center}#slotList .row.off{opacity:.45}
+#slotList .acts{display:flex;gap:8px;flex:none}#slotList .acts button{background:none;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:7px 10px;font:inherit;font-size:13px}
+input[type=time]{background:#0e1110;border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:11px 12px;font:inherit;width:100%;-webkit-appearance:none;appearance:none;min-height:44px}

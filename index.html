@@ -64,7 +64,20 @@
       <button class="cta" id="btnGo">Envoyer</button>
       <p class="hint" id="status"></p>
     </div>
-    <p class="hint">Garde l'app ouverte pendant une session : sans relais push, l'iPhone coupe les notifications quand l'app est fermée.</p>
+    <h3>Créneaux programmés</h3>
+    <div class="card list" id="slotList"></div>
+    <p class="hint" id="slotNext"></p>
+    <div class="card form" style="margin-top:10px">
+      <div class="two">
+        <label>Début<input type="time" id="slStart" value="09:00"></label>
+        <label>Fin<input type="time" id="slEnd" value="12:00"></label>
+      </div>
+      <label>Notifications sur le créneau<input type="number" id="slCount" min="1" max="200" value="10" inputmode="numeric"></label>
+      <label>Jours<div class="days" id="slDays"></div></label>
+      <label>Rythme<select id="slPacing"><option value="variable">Par rafales</option><option value="linear">Régulier</option></select></label>
+      <button class="ghost" id="slAdd">Ajouter le créneau</button>
+    </div>
+    <p class="hint">Sessions et créneaux tournent tant que l'app est ouverte : sans relais push, l'iPhone coupe les notifications quand l'app est fermée.</p>
   </section>
 
   <!-- RÉGLAGES -->
