@@ -5,7 +5,7 @@ const KEY = 'kaching-v1', DEFAULT_ICON = 'icon-192.png';
 const DEF = {
   store: 'Ma boutique', currency: 'EUR', min: 29, max: 89, psy: true, next: 1001,
   title: '{boutique}', body: 'Nouvelle commande n° {numero} : {articles} pour {montant}.',
-  sound: 'caisse', vibrate: true, icon: '', customSound: '', customName: '',
+  sound: 'caisse', vibrate: true, icon: '', customSound: '', customName: '', appName: '',
   mode: 'single', duration: 10, count: 20, pacing: 'variable',
   baseTotal: 0, baseOrders: 0, sessions: 1240, delta: 18, accent: '#3ddc84',
   day: '', orders: []
@@ -152,7 +152,12 @@ function renderDash(bump) {
     r.querySelector('b').textContent = money(o.amount); list.append(r);
   });
 }
+function touchIcon() { // l'icône importée sert aussi d'icône d'installation (écran d'accueil)
+  const l = document.querySelector('link[rel=apple-touch-icon]'); if (l) l.href = S.icon || 'icon-180.png';
+  const t = document.querySelector('meta[name=apple-mobile-web-app-title]'); if (t && S.appName) t.content = S.appName;
+}
 function renderPreview() {
+  touchIcon();
   const o = { num: +S.next || 1, amount: Math.round(((+S.min + +S.max) / 2 || 0) * 100) / 100, items: 1, client: NAMES[0], city: CITIES[0] };
   $('#pTitle').textContent = fill(S.title, o); $('#pBody').textContent = fill(S.body, o);
   $('#pIcon').src = icon(); $('#sIcon').src = icon();
@@ -195,7 +200,7 @@ function bind() {
     const f = e.target.files[0]; if (!f) return; const img = new Image();
     img.onload = () => { const c = document.createElement('canvas'); c.width = c.height = 192; const s = Math.min(img.width, img.height);
       c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 192, 192);
-      S.icon = c.toDataURL('image/png'); save(); renderPreview(); renderDash(); URL.revokeObjectURL(img.src); };
+      S.icon = c.toDataURL('image/png'); save(); $('#iconState').textContent = 'Icône importée.'; renderPreview(); renderDash(); URL.revokeObjectURL(img.src); };
     img.src = URL.createObjectURL(f);
   });
 }
