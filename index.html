@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Kaching">
+<meta name="theme-color" content="#0b0d0c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+<title>Kaching</title>
+</head>
+<body>
+<div id="banners"></div>
+
+<main>
+  <!-- TABLEAU DE BORD -->
+  <section id="tab-dash" class="tab on">
+    <header class="top">
+      <div class="store"><img id="dIcon" alt=""><div><b id="dStore"></b><small>Simulation · aujourd'hui</small></div></div>
+      <span class="live"><i></i>En direct</span>
+    </header>
+    <div class="card hero">
+      <small>Ventes totales</small>
+      <div class="big" id="dTotal"></div>
+      <div class="delta" id="dDelta"></div>
+      <svg id="chart" viewBox="0 0 320 110" preserveAspectRatio="none"></svg>
+      <div class="axis"><span>00 h</span><span>06 h</span><span>12 h</span><span>18 h</span><span>24 h</span></div>
+    </div>
+    <div class="grid">
+      <div class="card"><small>Commandes</small><b id="dOrders"></b></div>
+      <div class="card"><small>Panier moyen</small><b id="dAov"></b></div>
+      <div class="card"><small>Sessions</small><b id="dSessions"></b></div>
+      <div class="card"><small>Taux de conversion</small><b id="dCvr"></b></div>
+    </div>
+    <h3>Dernières commandes</h3>
+    <div class="card list" id="dList"></div>
+  </section>
+
+  <!-- NOTIFICATIONS -->
+  <section id="tab-notif" class="tab">
+    <h2>Notifications</h2>
+    <div class="lock">
+      <div class="clock" id="lClock"></div>
+      <div class="notif">
+        <img id="pIcon" alt="">
+        <div><div class="nrow"><b id="pTitle"></b><span>maintenant</span></div><p id="pBody"></p></div>
+      </div>
+    </div>
+
+    <div class="card form">
+      <label>Mode
+        <div class="seg" data-key="mode"><button data-v="single">Une seule</button><button data-v="session">Session</button></div>
+      </label>
+      <div id="sessionOpts">
+        <label>Durée de la session<select data-key="duration"><option value="1">1 min</option><option value="5">5 min</option><option value="10">10 min</option><option value="30">30 min</option><option value="60">1 h</option></select></label>
+        <label>Nombre de notifications<input type="number" data-key="count" min="1" max="500" inputmode="numeric"></label>
+        <label>Rythme
+          <div class="seg" data-key="pacing"><button data-v="linear">Régulier</button><button data-v="variable">Par rafales</button></div>
+        </label>
+      </div>
+      <button class="cta" id="btnGo">Envoyer</button>
+      <p class="hint" id="status"></p>
+    </div>
+    <p class="hint">Garde l'app ouverte pendant une session : sans relais push, l'iPhone coupe les notifications quand l'app est fermée.</p>
+  </section>
+
+  <!-- RÉGLAGES -->
+  <section id="tab-set" class="tab">
+    <h2>Réglages</h2>
+    <h3>Notification</h3>
+    <div class="card form">
+      <label>Icône<div class="iconrow"><img id="sIcon" alt=""><input type="file" id="iconFile" accept="image/*"><button class="ghost" id="iconReset">Défaut</button></div></label>
+      <label>Titre<input type="text" data-key="title"></label>
+      <label>Texte<textarea data-key="body" rows="2"></textarea></label>
+      <p class="hint">Variables : {boutique} {montant} {numero} {articles} {client} {ville}</p>
+      <label>Son<select data-key="sound"><option value="caisse">Caisse</option><option value="ding">Ding</option><option value="pop">Pop</option><option value="perso">Mon son importé</option><option value="none">Aucun</option></select></label>
+      <label>Importer mon son (mp3, m4a, wav, 1 Mo max)<input type="file" id="soundFile" accept="audio/*"></label>
+      <p class="hint" id="soundState"></p>
+      <button class="ghost" id="btnSound">Écouter le son</button>
+      <label class="check"><input type="checkbox" data-key="vibrate">Vibration (si l'appareil le permet)</label>
+      <button class="ghost" id="btnPerm">Autoriser les notifications système</button>
+      <p class="hint" id="permState"></p>
+    </div>
+    <h3>Boutique</h3>
+    <div class="card form">
+      <label>Nom de la boutique<input type="text" data-key="store"></label>
+      <label>Devise<select data-key="currency"><option>EUR</option><option>USD</option><option>GBP</option><option>CAD</option><option>CHF</option><option>AUD</option><option>MAD</option><option>AED</option></select></label>
+      <div class="two">
+        <label>Montant min<input type="number" data-key="min" min="0" step="0.01" inputmode="decimal"></label>
+        <label>Montant max<input type="number" data-key="max" min="0" step="0.01" inputmode="decimal"></label>
+      </div>
+      <label class="check"><input type="checkbox" data-key="psy">Prix en ,90 / ,99</label>
+      <label>Numéro de la prochaine commande<input type="number" data-key="next" min="1" inputmode="numeric"></label>
+    </div>
+    <h3>Tableau de bord</h3>
+    <div class="card form">
+      <div class="two">
+        <label>Ventes de départ<input type="number" data-key="baseTotal" min="0" step="0.01" inputmode="decimal"></label>
+        <label>Commandes de départ<input type="number" data-key="baseOrders" min="0" inputmode="numeric"></label>
+      </div>
+      <div class="two">
+        <label>Sessions<input type="number" data-key="sessions" min="0" inputmode="numeric"></label>
+        <label>Évolution (%)<input type="number" data-key="delta" step="1" inputmode="numeric"></label>
+      </div>
+      <label>Couleur d'accent<input type="color" data-key="accent"></label>
+      <button class="ghost danger" id="btnResetDay">Remettre la journée à zéro</button>
+    </div>
+    <p class="hint">Simulateur personnel. Aucune connexion à une plateforme de vente, aucune vente réelle.</p>
+  </section>
+</main>
+
+<nav>
+  <button data-tab="dash" class="on">Tableau de bord</button>
+  <button data-tab="notif">Notifications</button>
+  <button data-tab="set">Réglages</button>
+</nav>
+<script src="app.js"></script>
+</body>
+</html>

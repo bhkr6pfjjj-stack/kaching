@@ -1,0 +1,203 @@
+'use strict';
+// Kaching : simulateur personnel de notifications de vente. Tout reste sur l'appareil.
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const KEY = 'kaching-v1', DEFAULT_ICON = 'icon-192.png';
+const DEF = {
+  store: 'Ma boutique', currency: 'EUR', min: 29, max: 89, psy: true, next: 1001,
+  title: '{boutique}', body: 'Nouvelle commande n° {numero} : {articles} pour {montant}.',
+  sound: 'caisse', vibrate: true, icon: '', customSound: '', customName: '',
+  mode: 'single', duration: 10, count: 20, pacing: 'variable',
+  baseTotal: 0, baseOrders: 0, sessions: 1240, delta: 18, accent: '#3ddc84',
+  day: '', orders: []
+};
+let S = Object.assign({}, DEF);
+try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (_) {}
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const today = () => new Date().toLocaleDateString('fr-CA');
+if (S.day !== today()) { S.day = today(); S.orders = []; save(); }
+
+const NAMES = ['Camille D.', 'Sarah M.', 'Inès B.', 'Léa R.', 'Nora K.', 'Julie P.', 'Emma L.', 'Yasmine A.', 'Chloé T.', 'Manon G.', 'Sofia H.', 'Lina F.'];
+const CITIES = ['Paris', 'Lyon', 'Marseille', 'Lille', 'Bordeaux', 'Nantes', 'Toulouse', 'Bruxelles', 'Genève', 'Montréal', 'Strasbourg', 'Nice'];
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const money = n => { try { return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: S.currency }).format(n); } catch (_) { return n.toFixed(2) + ' ' + S.currency; } };
+const icon = () => S.icon || DEFAULT_ICON;
+
+function newOrder() {
+  const lo = Math.min(+S.min, +S.max) || 0, hi = Math.max(+S.min, +S.max) || lo;
+  let amount = lo + Math.random() * (hi - lo);
+  if (S.psy) amount = Math.max(lo, Math.floor(amount) + (Math.random() < 0.5 ? 0.9 : 0.99));
+  amount = Math.round(amount * 100) / 100;
+  const n = 1 + (Math.random() < 0.25 ? 1 : 0) + (Math.random() < 0.08 ? 1 : 0);
+  const o = { num: +S.next || 1, amount, items: n, client: pick(NAMES), city: pick(CITIES), t: Date.now() };
+  S.next = o.num + 1; S.orders.unshift(o); S.orders = S.orders.slice(0, 500); save();
+  return o;
+}
+function fill(tpl, o) {
+  return String(tpl).replace(/\{boutique\}/g, S.store).replace(/\{montant\}/g, money(o.amount))
+    .replace(/\{numero\}/g, o.num).replace(/\{articles\}/g, o.items + (o.items > 1 ? ' articles' : ' article'))
+    .replace(/\{client\}/g, o.client).replace(/\{ville\}/g, o.city);
+}
+
+// ---- Sons (synthèse, aucun fichier)
+let ctx;
+function audio() { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume(); return ctx; }
+function tone(f, t0, d, type = 'sine', g = 0.25) {
+  const c = audio(), o = c.createOscillator(), a = c.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, c.currentTime + t0);
+  a.gain.setValueAtTime(0.0001, c.currentTime + t0);
+  a.gain.exponentialRampToValueAtTime(g, c.currentTime + t0 + 0.01);
+  a.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + t0 + d);
+  o.connect(a).connect(c.destination); o.start(c.currentTime + t0); o.stop(c.currentTime + t0 + d + 0.05);
+}
+function play(name = S.sound) {
+  if (name === 'none') return;
+  if (name === 'perso') return playCustom();
+  try {
+    if (name === 'caisse') { tone(1318, 0, 0.12, 'square', 0.08); tone(1976, 0.09, 0.5, 'triangle', 0.3); tone(2637, 0.09, 0.6, 'sine', 0.2); tone(3951, 0.1, 0.35, 'sine', 0.08); }
+    else if (name === 'ding') { tone(1568, 0, 0.9, 'sine', 0.3); tone(3136, 0, 0.5, 'sine', 0.1); }
+    else if (name === 'pop') { tone(520, 0, 0.09, 'sine', 0.35); tone(880, 0.07, 0.14, 'sine', 0.3); }
+  } catch (_) {}
+}
+
+let customBuf, customSrc;
+async function playCustom() {
+  if (!S.customSound) return;
+  try {
+    const c = audio();
+    if (!customBuf || customSrc !== S.customSound) {
+      const bin = atob(S.customSound.split(',')[1]), u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      customBuf = await new Promise((ok, ko) => c.decodeAudioData(u.buffer, ok, ko)); customSrc = S.customSound;
+    }
+    const n = c.createBufferSource(); n.buffer = customBuf; n.connect(c.destination); n.start();
+  } catch (_) {}
+}
+
+// ---- Envoi d'une notification
+function fire() {
+  const o = newOrder(), title = fill(S.title, o), body = fill(S.body, o);
+  play();
+  if (S.vibrate && navigator.vibrate) navigator.vibrate(120);
+  banner(title, body);
+  if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
+    navigator.serviceWorker.ready.then(r => r.showNotification(title, { body, icon: icon(), tag: 'o' + o.num })).catch(() => {});
+  }
+  renderDash(true);
+}
+function banner(title, body) {
+  const el = document.createElement('div'); el.className = 'notif';
+  el.innerHTML = '<img alt=""><div><div class="nrow"><b></b><span>maintenant</span></div><p></p></div>';
+  el.querySelector('img').src = icon(); el.querySelector('b').textContent = title; el.querySelector('p').textContent = body;
+  const box = $('#banners'); box.prepend(el);
+  while (box.children.length > 3) box.lastChild.remove();
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 320); }, 3800);
+}
+
+// ---- Session
+let timers = [], endAt = 0, tick;
+function schedule() {
+  const total = (+S.duration || 1) * 60000, n = Math.max(1, Math.min(500, +S.count || 1)), times = [];
+  if (S.pacing === 'linear') for (let i = 0; i < n; i++) times.push(total * (i + 0.5) / n);
+  else { // rafales : quelques grappes serrées, espacées au hasard
+    let left = n;
+    while (left > 0) { const size = Math.min(left, 1 + Math.floor(Math.random() * 4)), start = Math.random() * total; for (let i = 0; i < size; i++) times.push(Math.min(total, start + i * (800 + Math.random() * 3500))); left -= size; }
+    times.sort((a, b) => a - b); times[0] = Math.min(times[0], 1500);
+  }
+  return { total, times };
+}
+function startSession() {
+  const { total, times } = schedule(); let done = 0;
+  endAt = Date.now() + total;
+  timers = times.map(t => setTimeout(() => { fire(); done++; }, t));
+  timers.push(setTimeout(stopSession, total + 500));
+  tick = setInterval(() => { const s = Math.max(0, Math.round((endAt - Date.now()) / 1000)); $('#status').textContent = done + ' / ' + times.length + ' envoyées · reste ' + Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s'; }, 500);
+  $('#btnGo').textContent = 'Arrêter'; $('#btnGo').classList.add('stop');
+  if (navigator.wakeLock) navigator.wakeLock.request('screen').then(l => (window._wl = l)).catch(() => {});
+}
+function stopSession() {
+  timers.forEach(clearTimeout); timers = []; clearInterval(tick); endAt = 0;
+  $('#status').textContent = ''; renderGo();
+  if (window._wl) { window._wl.release().catch(() => {}); window._wl = null; }
+}
+function renderGo() { const b = $('#btnGo'); b.classList.remove('stop'); b.textContent = S.mode === 'single' ? 'Envoyer une notification' : 'Lancer la session'; }
+
+// ---- Rendu
+function renderDash(bump) {
+  document.documentElement.style.setProperty('--acc', S.accent);
+  const sum = S.orders.reduce((a, o) => a + o.amount, 0), total = (+S.baseTotal || 0) + sum, orders = (+S.baseOrders || 0) + S.orders.length;
+  $('#dStore').textContent = S.store; $('#dIcon').src = icon();
+  $('#dTotal').textContent = money(total);
+  if (bump) { const e = $('#dTotal'); e.classList.remove('bump'); void e.offsetWidth; e.classList.add('bump'); }
+  const d = +S.delta || 0; $('#dDelta').textContent = (d >= 0 ? '↑ ' : '↓ ') + Math.abs(d) + ' % par rapport à hier'; $('#dDelta').classList.toggle('neg', d < 0);
+  $('#dOrders').textContent = orders.toLocaleString('fr-FR');
+  $('#dAov').textContent = orders ? money(total / orders) : money(0);
+  const sess = Math.max(+S.sessions || 0, orders); $('#dSessions').textContent = sess.toLocaleString('fr-FR');
+  $('#dCvr').textContent = sess ? (orders / sess * 100).toFixed(2).replace('.', ',') + ' %' : '0 %';
+  // Courbe cumulée par heure
+  const h = new Array(24).fill(0); S.orders.forEach(o => h[new Date(o.t).getHours()] += o.amount);
+  const now = new Date().getHours(), base = +S.baseTotal || 0, pts = []; let acc = 0;
+  for (let i = 0; i <= now; i++) { acc += h[i] + base / (now + 1); pts.push(acc); }
+  const max = Math.max(1, ...pts), X = i => (i + 1) / 24 * 320, Y = v => 104 - v / max * 94;
+  const line = 'M0,104 ' + pts.map((v, i) => 'L' + X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join(' ');
+  $('#chart').innerHTML = '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + S.accent + '" stop-opacity=".35"/><stop offset="1" stop-color="' + S.accent + '" stop-opacity="0"/></linearGradient></defs>'
+    + '<path d="' + line + ' L' + X(pts.length - 1).toFixed(1) + ',104 Z" fill="url(#g)"/><path d="' + line + '" fill="none" stroke="' + S.accent + '" stroke-width="2.5" stroke-linejoin="round"/>';
+  const list = $('#dList'); list.innerHTML = '';
+  if (!S.orders.length) list.innerHTML = '<div class="empty">Aucune commande simulée aujourd\'hui.</div>';
+  S.orders.slice(0, 12).forEach((o, i) => {
+    const r = document.createElement('div'); r.className = 'row' + (bump && i === 0 ? ' new' : '');
+    const t = new Date(o.t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    r.innerHTML = '<div><div class="who"></div><small></small></div><b></b>';
+    r.querySelector('.who').textContent = 'N° ' + o.num + ' · ' + o.client;
+    r.querySelector('small').textContent = t + ' · ' + o.city + ' · ' + o.items + (o.items > 1 ? ' articles' : ' article');
+    r.querySelector('b').textContent = money(o.amount); list.append(r);
+  });
+}
+function renderPreview() {
+  const o = { num: +S.next || 1, amount: Math.round(((+S.min + +S.max) / 2 || 0) * 100) / 100, items: 1, client: NAMES[0], city: CITIES[0] };
+  $('#pTitle').textContent = fill(S.title, o); $('#pBody').textContent = fill(S.body, o);
+  $('#pIcon').src = icon(); $('#sIcon').src = icon();
+  $('#lClock').textContent = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  $('#sessionOpts').style.display = S.mode === 'session' ? 'contents' : 'none';
+  if (!endAt) renderGo();
+  const p = !('Notification' in window) ? 'Notifications système non disponibles ici : sur iPhone, installe d\'abord l\'app sur l\'écran d\'accueil (Partager, puis « Sur l\'écran d\'accueil »).'
+    : Notification.permission === 'granted' ? 'Notifications système autorisées.' : Notification.permission === 'denied' ? 'Notifications refusées : à réactiver dans Réglages de l\'iPhone.' : 'Pas encore autorisées.';
+  $('#permState').textContent = p;
+  $('#soundState').textContent = S.customSound ? 'Son importé : ' + (S.customName || 'fichier') : 'Aucun son importé.';
+}
+function bind() {
+  $$('[data-key]').forEach(el => {
+    const k = el.dataset.key;
+    if (el.classList.contains('seg')) {
+      const sync = () => [...el.children].forEach(b => b.classList.toggle('on', b.dataset.v === S[k])); sync();
+      el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S[k] = b.dataset.v; save(); sync(); renderPreview(); });
+    } else {
+      if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k];
+      el.addEventListener('input', () => { S[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (el.value === '' ? '' : +el.value) : el.value; save(); renderPreview(); renderDash(); });
+    }
+  });
+  $$('nav button').forEach(b => b.addEventListener('click', () => {
+    $$('nav button').forEach(x => x.classList.toggle('on', x === b)); $$('.tab').forEach(t => t.classList.toggle('on', t.id === 'tab-' + b.dataset.tab)); scrollTo(0, 0);
+  }));
+  $('#btnGo').addEventListener('click', () => { audio(); if (endAt) return stopSession(); S.mode === 'single' ? fire() : startSession(); });
+  $('#btnSound').addEventListener('click', () => play());
+  $('#btnPerm').addEventListener('click', async () => { if ('Notification' in window) await Notification.requestPermission(); renderPreview(); });
+  $('#btnResetDay').addEventListener('click', () => { if (confirm('Effacer les commandes simulées du jour ?')) { S.orders = []; save(); renderDash(); } });
+  $('#iconReset').addEventListener('click', () => { S.icon = ''; save(); renderPreview(); renderDash(); });
+  $('#soundFile').addEventListener('change', e => {
+    const f = e.target.files[0]; if (!f) return;
+    if (f.size > 1048576) { alert('Fichier trop lourd (1 Mo max). Coupe-le à quelques secondes.'); return; }
+    const r = new FileReader();
+    r.onload = () => { S.customSound = r.result; S.customName = f.name; S.sound = 'perso'; try { save(); } catch (_) { alert('Pas assez de place pour ce son.'); S.customSound = ''; S.sound = 'caisse'; save(); }
+      document.querySelector('[data-key=sound]').value = S.sound; renderPreview(); play(); };
+    r.readAsDataURL(f);
+  });
+  $('#iconFile').addEventListener('change', e => {
+    const f = e.target.files[0]; if (!f) return; const img = new Image();
+    img.onload = () => { const c = document.createElement('canvas'); c.width = c.height = 192; const s = Math.min(img.width, img.height);
+      c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 192, 192);
+      S.icon = c.toDataURL('image/png'); save(); renderPreview(); renderDash(); URL.revokeObjectURL(img.src); };
+    img.src = URL.createObjectURL(f);
+  });
+}
+bind(); renderDash(); renderPreview(); setInterval(renderPreview, 30000);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
