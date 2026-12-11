@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const KEY = 'kaching-v1', DEFAULT_ICON = 'icon-192.png';
 const RELAY_URL = 'https://kaching-relais.kz-apps-26.workers.dev'; // adresse du relais push (Cloudflare)
 const VAPID_PUB = 'BDL8ZLovTCu9sKSHqWES9a4kbHFu8K0SJUilJI-DQD_H_gneYMPKU8DhrE4JOlfKTHie3nNVScomGDV_ZHJ7wwg';
-let syncT, relayInfo = null;
+let syncT, relayInfo = null, soundMsg = '';
 const DEF = {
   store: 'Ma boutique', currency: 'EUR', min: 29, max: 89, psy: true, next: 1001,
   title: '{boutique}', body: 'Nouvelle commande n° {numero} : {articles} pour {montant}.',
@@ -63,18 +63,22 @@ function play(name = S.sound) {
   } catch (_) {}
 }
 
-let customBuf, customSrc;
+let customBuf, customSrc, customEl;
+async function decodeCustom() {
+  const c = audio();
+  if (customBuf && customSrc === S.customSound) return customBuf;
+  const bin = atob(S.customSound.split(',')[1]), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  customBuf = await new Promise((ok, ko) => c.decodeAudioData(u.buffer, ok, ko)); customSrc = S.customSound;
+  return customBuf;
+}
 async function playCustom() {
   if (!S.customSound) return;
-  try {
-    const c = audio();
-    if (!customBuf || customSrc !== S.customSound) {
-      const bin = atob(S.customSound.split(',')[1]), u = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
-      customBuf = await new Promise((ok, ko) => c.decodeAudioData(u.buffer, ok, ko)); customSrc = S.customSound;
-    }
-    const n = c.createBufferSource(); n.buffer = customBuf; n.connect(c.destination); n.start();
-  } catch (_) {}
+  try { const b = await decodeCustom(), c = audio(), n = c.createBufferSource(); n.buffer = b; n.connect(c.destination); n.start(); }
+  catch (_) { // secours : lecteur audio classique
+    try { customEl = customEl || new Audio(); if (customEl.src !== S.customSound) customEl.src = S.customSound; customEl.currentTime = 0; await customEl.play(); }
+    catch (e) { $('#soundState').textContent = 'Lecture impossible : ' + (e && e.message || e); }
+  }
 }
 
 // ---- Envoi d'une notification
@@ -278,7 +282,7 @@ function renderPreview() {
   const p = !('Notification' in window) ? 'Notifications système non disponibles ici : sur iPhone, installe d\'abord l\'app sur l\'écran d\'accueil (Partager, puis « Sur l\'écran d\'accueil »).'
     : Notification.permission === 'granted' ? 'Notifications système autorisées.' : Notification.permission === 'denied' ? 'Notifications refusées : à réactiver dans Réglages de l\'iPhone.' : 'Pas encore autorisées.';
   $('#permState').textContent = p;
-  $('#soundState').textContent = S.customSound ? 'Son importé : ' + (S.customName || 'fichier') : 'Aucun son importé.';
+  $('#soundState').textContent = S.customSound ? 'Son importé : ' + (S.customName || 'fichier') + soundMsg : 'Aucun son importé.';
 }
 function bind() {
   $$('[data-key]').forEach(el => {
@@ -300,11 +304,21 @@ function bind() {
   $('#btnResetDay').addEventListener('click', () => { if (confirm('Effacer les commandes simulées du jour ?')) { S.orders = []; save(); renderDash(); } });
   $('#iconReset').addEventListener('click', () => { S.icon = ''; save(); renderPreview(); renderDash(); });
   $('#soundFile').addEventListener('change', e => {
-    const f = e.target.files[0]; if (!f) return;
-    if (f.size > 1048576) { alert('Fichier trop lourd (1 Mo max). Coupe-le à quelques secondes.'); return; }
+    const f = e.target.files[0], st = $('#soundState'); if (!f) return;
+    if (f.size > 1048576) { st.textContent = 'Fichier trop lourd (' + Math.round(f.size / 1024) + ' Ko, 1 Mo max). Coupe-le à quelques secondes.'; return; }
+    st.textContent = 'Lecture du fichier…';
     const r = new FileReader();
-    r.onload = () => { S.customSound = r.result; S.customName = f.name; S.sound = 'perso'; try { save(); } catch (_) { alert('Pas assez de place pour ce son.'); S.customSound = ''; S.sound = 'caisse'; save(); }
-      document.querySelector('[data-key=sound]').value = S.sound; renderPreview(); play(); };
+    r.onerror = () => { st.textContent = 'Fichier illisible. S\'il vient d\'iCloud, attends qu\'il soit téléchargé puis réessaie.'; };
+    r.onload = async () => {
+      if (!r.result || String(r.result).indexOf(',') < 0 || String(r.result).length < 200) { st.textContent = 'Fichier vide. S\'il vient d\'iCloud, attends qu\'il soit téléchargé puis réessaie.'; return; }
+      const prev = [S.customSound, S.customName, S.sound];
+      S.customSound = r.result; S.customName = f.name; S.sound = 'perso'; customBuf = null;
+      try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (_) { [S.customSound, S.customName, S.sound] = prev; st.textContent = 'Pas assez de place pour ce son.'; return; }
+      document.querySelector('[data-key=sound]').value = 'perso'; soundMsg = '';
+      try { const b = await decodeCustom(); soundMsg = ' (' + b.duration.toFixed(1).replace('.', ',') + ' s). Appuie sur « Écouter le son ».'; }
+      catch (_) { soundMsg = ' : enregistré, mais ce format se lit mal ici. Appuie sur « Écouter le son » pour vérifier.'; }
+      renderPreview(); e.target.value = '';
+    };
     r.readAsDataURL(f);
   });
   $('#iconFile').addEventListener('change', e => {
