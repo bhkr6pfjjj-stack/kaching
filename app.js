@@ -116,13 +116,16 @@ function schedule() {
 function startSession() {
   const { total, times } = schedule(); let done = 0;
   endAt = Date.now() + total;
-  timers = times.map(t => setTimeout(() => { fire(); done++; }, t));
+  const viaRelay = relayOn(), n0 = S.orders.length;
+  if (viaRelay) relay('/session', { cfg: relayCfg(), times }).catch(() => { stopSession(); $('#status').textContent = 'Relais injoignable : session non lancée.'; });
+  else timers = times.map(t => setTimeout(() => { fire(); done++; }, t));
   timers.push(setTimeout(stopSession, total + 500));
-  tick = setInterval(() => { const s = Math.max(0, Math.round((endAt - Date.now()) / 1000)); $('#status').textContent = done + ' / ' + times.length + ' envoyées · reste ' + Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s'; }, 500);
+  tick = setInterval(() => { const s = Math.max(0, Math.round((endAt - Date.now()) / 1000)); if (viaRelay) done = Math.min(times.length, S.orders.length - n0); $('#status').textContent = (viaRelay ? 'Via le relais, tu peux verrouiller l\'écran · ' : '') + done + ' / ' + times.length + ' envoyées · reste ' + Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s'; }, 500);
   $('#btnGo').textContent = 'Arrêter'; $('#btnGo').classList.add('stop');
   if (navigator.wakeLock) navigator.wakeLock.request('screen').then(l => (window._wl = l)).catch(() => {});
 }
 function stopSession() {
+  if (relayOn() && endAt) relay('/session', { times: [] }).catch(() => {});
   timers.forEach(clearTimeout); timers = []; clearInterval(tick); endAt = 0;
   $('#status').textContent = ''; renderGo();
   if (window._wl) { window._wl.release().catch(() => {}); window._wl = null; }
@@ -172,7 +175,7 @@ function renderSlots() {
     box.append(r);
   });
   const R = relayOn() && relayInfo, nx = R ? (R.nextAt ? { t: R.nextAt } : null) : S.plan.items[0], left = R ? R.left : S.plan.items.length;
-  $('#slotHint').textContent = relayOn() ? 'Relais actif : les créneaux sonnent même app fermée. Les sessions, elles, demandent l\'app ouverte.' : 'Sessions et créneaux tournent tant que l\'app est ouverte. Active le relais dans Réglages pour recevoir les créneaux app fermée.';
+  $('#slotHint').textContent = relayOn() ? 'Relais actif : sessions et créneaux arrivent même écran verrouillé ou app fermée.' : 'Relais désactivé : sessions et créneaux s\'arrêtent dès que l\'écran se verrouille. Active le relais dans Réglages.';
   $('#slotNext').textContent = !S.slots.length ? '' : nx ? 'Prochaine notification programmée : ' + new Date(nx.t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + ' · ' + left + ' restantes aujourd\'hui' : 'Plus rien de programmé aujourd\'hui.';
 }
 function bindSlots() {
@@ -210,7 +213,7 @@ function addRemote(d) { // notification du relais reçue pendant que l'app est o
 }
 function renderRelay(msg) {
   const on = relayOn();
-  $('#relayState').textContent = msg || (!RELAY_URL ? 'Relais pas encore installé.' : on ? (relayInfo && !relayInfo.hasSub ? 'Relais actif mais abonnement perdu : désactive puis réactive.' : 'Relais actif sur cet appareil.') : 'Relais désactivé : les créneaux ne sonnent que si l\'app est ouverte.');
+  $('#relayState').textContent = msg || (!RELAY_URL ? 'Relais pas encore installé.' : on ? (relayInfo && !relayInfo.hasSub ? 'Relais actif mais abonnement perdu : désactive puis réactive.' : 'Relais actif sur cet appareil.') : 'Relais désactivé : rien n\'arrive écran verrouillé. Appuie sur « Activer le relais ».');
   $('#relayOn').style.display = on ? 'none' : ''; $('#relayTest').style.display = $('#relayOff').style.display = on ? '' : 'none';
 }
 function keyBytes(s) { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); }

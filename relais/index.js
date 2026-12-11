@@ -46,8 +46,9 @@ export class Relay {
     await this.wake(items, L, now);
   }
   async wake(items, L, now) {
-    const active = (await this.s.get('cfg'))?.slots?.some(s => s.on);
-    if (items.length) await this.s.setAlarm(Math.max(now + 200, items[0]));
+    const active = (await this.s.get('cfg'))?.slots?.some(s => s.on), sess = (await this.s.get('sess')) || [];
+    const first = Math.min(items.length ? items[0] : Infinity, sess.length ? sess[0] : Infinity);
+    if (first < Infinity) await this.s.setAlarm(Math.max(now + 200, first));
     else if (active) await this.s.setAlarm(L.midnight + 86400000 + 5000); // demain : nouveau tirage
     else await this.s.deleteAlarm();
   }
@@ -79,10 +80,10 @@ export class Relay {
   async alarm() {
     const cfg = await this.s.get('cfg'); if (!cfg) return;
     const now = Date.now(), L = local(now, cfg.tz); let plan = (await this.s.get('plan')) || { day: '', items: [] };
-    if (plan.day !== L.day) return this.plan(cfg, now);
-    let fired = 0;
-    while (plan.items.length && plan.items[0] <= now) { const t = plan.items.shift(); if (now - t < 300000 && fired < 5) { await this.send(cfg); fired++; } }
-    await this.s.put('plan', plan); await this.wake(plan.items, L, now);
+    if (plan.day !== L.day) { await this.plan(cfg, now); plan = await this.s.get('plan'); }
+    const sess = (await this.s.get('sess')) || []; let fired = 0;
+    for (const list of [sess, plan.items]) while (list.length && list[0] <= now && fired < 5) { const t = list.shift(); if (now - t < 300000) { await this.send(cfg); fired++; } }
+    await this.s.put('plan', plan); await this.s.put('sess', sess); await this.wake(plan.items, L, Date.now());
   }
   async fetch(req) {
     const path = new URL(req.url).pathname, b = await req.json(), now = Date.now();
@@ -97,6 +98,12 @@ export class Relay {
       const plan = await this.s.get('plan');
       // on ne retire le planning que si les créneaux ont changé (ou nouveau jour)
       if (!plan || plan.day !== local(now, cfg.tz).day || JSON.stringify(old?.slots) !== JSON.stringify(cfg.slots) || old?.tz !== cfg.tz) await this.plan(cfg, now);
+    } else if (path === '/session') { // session lancée depuis l'app : horaires relatifs, 1 h max
+      const cfg = await this.s.get('cfg'); if (!cfg) return json({ error: 'sync' }, 400);
+      const sess = (Array.isArray(b.times) ? b.times : []).slice(0, 500).map(Number).filter(x => x >= 0 && x <= 3600000).map(x => Math.round(now + x)).sort((x, y) => x - y);
+      await this.s.put('sess', sess);
+      await this.wake(((await this.s.get('plan')) || { items: [] }).items, local(now, cfg.tz), now);
+      return json({ ok: true, session: sess.length });
     } else if (path === '/test') {
       const cfg = await this.s.get('cfg'); if (!cfg) return json({ error: 'sync' }, 400);
       if (b.delay) await new Promise(r => setTimeout(r, Math.min(20, +b.delay) * 1000));
@@ -105,6 +112,6 @@ export class Relay {
     else if (path !== '/orders') return json({ error: 'route' }, 404);
     const cfg = await this.s.get('cfg'), plan = (await this.s.get('plan')) || { items: [] }, sent = await this.s.get('sent');
     const day = cfg ? local(now, cfg.tz).day : '';
-    return json({ ok: true, hasSub: !!(await this.s.get('sub')), next: (await this.s.get('next')) || 1, orders: sent && sent.day === day ? sent.orders : [], left: plan.items.length, nextAt: plan.items[0] || null });
+    return json({ ok: true, hasSub: !!(await this.s.get('sub')), next: (await this.s.get('next')) || 1, orders: sent && sent.day === day ? sent.orders : [], left: plan.items.length, nextAt: plan.items[0] || null, session: ((await this.s.get('sess')) || []).length });
   }
 }
