@@ -1,11 +1,30 @@
 // Relais Kaching : garde le planning d'un appareil et envoie les notifications à l'heure.
 import { sendPush } from './push.js';
-const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type' };
+import ICON512 from './prive/icone-512.png';
+import ICON180 from './prive/icone-180.png';
+import SON from './prive/son.m4a';
+// Fichiers personnels (icône, son) : servis seulement derrière le code privé ASSET_KEY.
+const FILES = { 'icone.png': [ICON512, 'image/png'], 'icone-180.png': [ICON180, 'image/png'], 'son.m4a': [SON, 'audio/mp4'] };
+function asset(req, env) {
+  const u = new URL(req.url), m = u.pathname.match(/^\/a\/([A-Za-z0-9_-]{16,64})\/([a-z0-9.-]+)$/);
+  if (!m || !env.ASSET_KEY || m[1] !== env.ASSET_KEY) return null;
+  const h = { ...CORS, 'cache-control': 'private, max-age=3600' }, base = u.origin + '/a/' + m[1] + '/';
+  if (m[2] === 'manifest.webmanifest') {
+    const name = (u.searchParams.get('n') || 'Kaching').slice(0, 30);
+    return new Response(JSON.stringify({ name, short_name: name, start_url: env.SUBJECT + '?k=' + m[1], scope: env.SUBJECT, display: 'standalone',
+      background_color: '#0b0d0c', theme_color: '#0b0d0c',
+      icons: [{ src: base + 'icone-180.png', sizes: '180x180', type: 'image/png' }, { src: base + 'icone.png', sizes: '512x512', type: 'image/png' }] }),
+      { headers: { ...h, 'content-type': 'application/manifest+json' } });
+  }
+  const f = FILES[m[2]]; return f ? new Response(f[0], { headers: { ...h, 'content-type': f[1] } }) : null;
+}
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type' };
 const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...CORS, 'content-type': 'application/json' } });
 
 export default {
   async fetch(req, env) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+    if (req.method === 'GET') { const a = asset(req, env); if (a) return a; }
     if (req.method !== 'POST') return json({ ok: true, service: 'kaching-relais' });
     let body; try { body = await req.json(); } catch (_) { return json({ error: 'json' }, 400); }
     if (!body.id || !/^[A-Za-z0-9_-]{24,64}$/.test(body.id)) return json({ error: 'id' }, 400);

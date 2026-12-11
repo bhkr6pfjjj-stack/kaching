@@ -8,7 +8,7 @@ let syncT, relayInfo = null, soundMsg = '';
 const DEF = {
   store: 'Ma boutique', currency: 'EUR', min: 29, max: 89, psy: true, next: 1001,
   title: '{boutique}', body: 'Nouvelle commande n° {numero} : {articles} pour {montant}.',
-  sound: 'caisse', vibrate: true, icon: '', customSound: '', customName: '', appName: '',
+  sound: 'caisse', vibrate: true, icon: '', customSound: '', customName: '', appName: '', akey: '', defIcon: '', assetsFor: '',
   mode: 'single', duration: 10, count: 20, pacing: 'variable',
   baseTotal: 0, baseOrders: 0, sessions: 1240, delta: 18, accent: '#3ddc84',
   slots: [], plan: { day: '', items: [] }, relay: { on: false, id: '' },
@@ -16,6 +16,10 @@ const DEF = {
 };
 let S = Object.assign({}, DEF);
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (_) {}
+// Code privé (lien ?k=…) : l'icône et le son personnels rangés sur le relais deviennent ceux par défaut.
+const KQ = new URLSearchParams(location.search).get('k');
+if (KQ && /^[A-Za-z0-9_-]{16,64}$/.test(KQ) && S.akey !== KQ) { S.akey = KQ; S.assetsFor = ''; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (_) {} }
+const AKEY = S.akey || '', aurl = f => RELAY_URL + '/a/' + AKEY + '/' + f;
 const save = () => { localStorage.setItem(KEY, JSON.stringify(S)); syncSoon(); };
 const today = () => new Date().toLocaleDateString('fr-CA');
 if (S.day !== today()) { S.day = today(); S.orders = []; save(); }
@@ -24,7 +28,7 @@ const NAMES = ['Camille D.', 'Sarah M.', 'Inès B.', 'Léa R.', 'Nora K.', 'Juli
 const CITIES = ['Paris', 'Lyon', 'Marseille', 'Lille', 'Bordeaux', 'Nantes', 'Toulouse', 'Bruxelles', 'Genève', 'Montréal', 'Strasbourg', 'Nice'];
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const money = n => { try { return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: S.currency }).format(n); } catch (_) { return n.toFixed(2) + ' ' + S.currency; } };
-const icon = () => S.icon || DEFAULT_ICON;
+const icon = () => S.icon || S.defIcon || DEFAULT_ICON;
 
 function newOrder() {
   const lo = Math.min(+S.min, +S.max) || 0, hi = Math.max(+S.min, +S.max) || lo;
@@ -271,8 +275,20 @@ function renderDash(bump) {
   });
 }
 function touchIcon() { // l'icône importée sert aussi d'icône d'installation (écran d'accueil)
-  const l = document.querySelector('link[rel=apple-touch-icon]'); if (l) l.href = S.icon || 'icon-180.png';
+  const l = document.querySelector('link[rel=apple-touch-icon]'), ti = S.icon || (AKEY ? aurl('icone-180.png') : 'icon-180.png'); if (l && l.getAttribute('href') !== ti) l.href = ti;
+  const m = document.querySelector('link[rel=manifest]'), mh = AKEY ? aurl('manifest.webmanifest') + (S.appName ? '?n=' + encodeURIComponent(S.appName) : '') : 'manifest.webmanifest';
+  if (m && m.getAttribute('href') !== mh) m.href = mh;
   const t = document.querySelector('meta[name=apple-mobile-web-app-title]'); if (t && S.appName) t.content = S.appName;
+}
+async function loadAssets() { // récupère l'icône et le son personnels depuis le relais
+  if (!AKEY) return; const st = $('#akeyState');
+  const data = async f => { const r = await fetch(aurl(f)); if (!r.ok || !/^(image|audio)\//.test(r.headers.get('content-type') || '')) throw 0; const b = await r.blob();
+    return new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = ko; fr.readAsDataURL(b); }); };
+  try {
+    S.defIcon = await data('icone-180.png');
+    if (S.assetsFor !== AKEY) { S.customSound = await data('son.m4a'); S.customName = 'mon son'; S.sound = 'perso'; S.assetsFor = AKEY; customBuf = null; document.querySelector('[data-key=sound]').value = 'perso'; }
+    save(); renderPreview(); renderDash(); if (st) st.textContent = 'Icône et son personnels chargés.';
+  } catch (_) { if (st) st.textContent = S.defIcon ? 'Icône et son personnels chargés.' : 'Code privé non reconnu, ou pas de réseau.'; }
 }
 function renderPreview() {
   touchIcon();
@@ -324,6 +340,9 @@ function bind() {
     };
     r.readAsDataURL(f);
   });
+  const ak = $('#akey'); if (ak) ak.value = AKEY; // absent si une ancienne page est encore en cache
+  if (ak) ak.addEventListener('change', e => { const v = e.target.value.trim().replace(/^.*[?&]k=/, ''); if (v && !/^[A-Za-z0-9_-]{16,64}$/.test(v)) { $('#akeyState').textContent = 'Code invalide.'; return; }
+    S.akey = v; S.assetsFor = ''; if (!v) S.defIcon = ''; save(); location.replace(location.pathname + (v ? '?k=' + v : '')); });
   $('#iconFile').addEventListener('change', e => {
     const f = e.target.files[0]; if (!f) return; const img = new Image();
     img.onload = () => { const c = document.createElement('canvas'); c.width = c.height = 192; const s = Math.min(img.width, img.height);
@@ -337,6 +356,6 @@ bindSlots(); if (S.plan.day !== today()) buildPlan(); renderSlots(); setInterval
 document.addEventListener('visibilitychange', () => { if (document.hidden) goBackground(); else { planTick(); heartbeat(); syncNow(); } });
 window.addEventListener('pagehide', goBackground); setInterval(heartbeat, 3000); heartbeat();
 $('#relayOn').addEventListener('click', relayEnable); $('#relayOff').addEventListener('click', relayDisable); $('#relayTest').addEventListener('click', relayTest);
-renderRelay(); syncNow();
+renderRelay(); syncNow(); loadAssets();
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.order) addRemote(e.data); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

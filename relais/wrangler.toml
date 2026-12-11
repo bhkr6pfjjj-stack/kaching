@@ -1,6 +1,7 @@
 name = "kaching-relais"
 main = "index.js"
 compatibility_date = "2025-06-01"
+rules = [{ type = "Data", globs = ["**/*.png", "**/*.m4a"], fallthrough = true }]
 
 [[durable_objects.bindings]]
 name = "RELAY"
