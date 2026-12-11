@@ -2,18 +2,21 @@
 // Kaching : simulateur personnel de notifications de vente. Tout reste sur l'appareil.
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const KEY = 'kaching-v1', DEFAULT_ICON = 'icon-192.png';
+const RELAY_URL = 'https://kaching-relais.kz-apps-26.workers.dev'; // adresse du relais push (Cloudflare)
+const VAPID_PUB = 'BDL8ZLovTCu9sKSHqWES9a4kbHFu8K0SJUilJI-DQD_H_gneYMPKU8DhrE4JOlfKTHie3nNVScomGDV_ZHJ7wwg';
+let syncT, relayInfo = null;
 const DEF = {
   store: 'Ma boutique', currency: 'EUR', min: 29, max: 89, psy: true, next: 1001,
   title: '{boutique}', body: 'Nouvelle commande n° {numero} : {articles} pour {montant}.',
   sound: 'caisse', vibrate: true, icon: '', customSound: '', customName: '', appName: '',
   mode: 'single', duration: 10, count: 20, pacing: 'variable',
   baseTotal: 0, baseOrders: 0, sessions: 1240, delta: 18, accent: '#3ddc84',
-  slots: [], plan: { day: '', items: [] },
+  slots: [], plan: { day: '', items: [] }, relay: { on: false, id: '' },
   day: '', orders: []
 };
 let S = Object.assign({}, DEF);
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (_) {}
-const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const save = () => { localStorage.setItem(KEY, JSON.stringify(S)); syncSoon(); };
 const today = () => new Date().toLocaleDateString('fr-CA');
 if (S.day !== today()) { S.day = today(); S.orders = []; save(); }
 
@@ -143,6 +146,7 @@ function buildPlan() {
 }
 function planTick() {
   if (S.plan.day !== today()) { if (S.day !== today()) { S.day = today(); S.orders = []; } buildPlan(); renderDash(); renderSlots(); }
+  if (relayOn()) return; // le relais envoie les créneaux, pas l'app
   const now = Date.now(); let fired = 0, changed = false;
   while (S.plan.items.length && S.plan.items[0].t <= now) {
     const it = S.plan.items.shift(); changed = true;
@@ -163,8 +167,9 @@ function renderSlots() {
     r.querySelector('[data-a=d]').onclick = () => { S.slots = S.slots.filter(x => x !== sl); buildPlan(); renderSlots(); };
     box.append(r);
   });
-  const nx = S.plan.items[0];
-  $('#slotNext').textContent = !S.slots.length ? '' : nx ? 'Prochaine notification programmée : ' + new Date(nx.t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + ' · ' + S.plan.items.length + ' restantes aujourd\'hui' : 'Plus rien de programmé aujourd\'hui.';
+  const R = relayOn() && relayInfo, nx = R ? (R.nextAt ? { t: R.nextAt } : null) : S.plan.items[0], left = R ? R.left : S.plan.items.length;
+  $('#slotHint').textContent = relayOn() ? 'Relais actif : les créneaux sonnent même app fermée. Les sessions, elles, demandent l\'app ouverte.' : 'Sessions et créneaux tournent tant que l\'app est ouverte. Active le relais dans Réglages pour recevoir les créneaux app fermée.';
+  $('#slotNext').textContent = !S.slots.length ? '' : nx ? 'Prochaine notification programmée : ' + new Date(nx.t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + ' · ' + left + ' restantes aujourd\'hui' : 'Plus rien de programmé aujourd\'hui.';
 }
 function bindSlots() {
   const days = $('#slDays');
@@ -177,6 +182,54 @@ function bindSlots() {
     S.slots.push({ id: Date.now(), start, end, count: Math.max(1, Math.min(200, +$('#slCount').value || 1)), days: sel, pacing: $('#slPacing').value, on: true });
     S.slots.sort((x, y) => hm(x.start) - hm(y.start)); buildPlan(); renderSlots();
   });
+}
+
+// ---- Relais push (notifications app fermée)
+const relayOn = () => !!(RELAY_URL && S.relay && S.relay.on && S.relay.id);
+async function relay(path, extra) {
+  const r = await fetch(RELAY_URL + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ id: S.relay.id }, extra)) });
+  return r.json();
+}
+const relayCfg = () => ({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone, store: S.store, currency: S.currency, min: S.min, max: S.max, psy: S.psy, next: S.next, title: S.title, body: S.body, slots: S.slots });
+function syncSoon() { if (!relayOn()) return; clearTimeout(syncT); syncT = setTimeout(() => syncNow(), 1200); }
+async function syncNow(sub) { if (!relayOn()) return; try { merge(await relay('/sync', { cfg: relayCfg(), sub })); } catch (_) { relayInfo = null; renderRelay('Relais injoignable (pas de réseau ?).'); } }
+function merge(d) {
+  if (!d || !d.ok) return; let ch = false; const have = new Set(S.orders.map(o => o.rid));
+  (d.orders || []).forEach(o => { if (!have.has(o.rid)) { S.orders.push(o); ch = true; } });
+  if (ch) S.orders.sort((x, y) => y.t - x.t);
+  if (d.next > (+S.next || 0)) { S.next = d.next; ch = true; const el = document.querySelector('[data-key=next]'); if (el) el.value = S.next; }
+  relayInfo = d; if (ch) { save(); renderDash(); } renderSlots(); renderRelay();
+}
+function addRemote(d) { // notification du relais reçue pendant que l'app est ouverte
+  const o = d.order; if (!o || S.orders.some(x => x.rid === o.rid)) return;
+  S.orders.unshift(o); S.next = Math.max(+S.next || 1, o.num + 1); if (relayInfo && relayInfo.left) relayInfo.left--; save(); play(); renderDash(true); renderSlots();
+}
+function renderRelay(msg) {
+  const on = relayOn();
+  $('#relayState').textContent = msg || (!RELAY_URL ? 'Relais pas encore installé.' : on ? (relayInfo && !relayInfo.hasSub ? 'Relais actif mais abonnement perdu : désactive puis réactive.' : 'Relais actif sur cet appareil.') : 'Relais désactivé : les créneaux ne sonnent que si l\'app est ouverte.');
+  $('#relayOn').style.display = on ? 'none' : ''; $('#relayTest').style.display = $('#relayOff').style.display = on ? '' : 'none';
+}
+function keyBytes(s) { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); }
+async function relayEnable() {
+  if (!RELAY_URL) return;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return alert('Sur iPhone, installe d\'abord l\'app sur l\'écran d\'accueil (Partager, puis « Sur l\'écran d\'accueil »), et ouvre-la depuis son icône.');
+  try {
+    if (await Notification.requestPermission() !== 'granted') return alert('Notifications refusées. À réactiver dans Réglages de l\'iPhone, puis Notifications.');
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(VAPID_PUB) });
+    if (!S.relay.id) S.relay.id = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    S.relay.on = true; localStorage.setItem(KEY, JSON.stringify(S)); await syncNow(sub.toJSON()); renderRelay(); renderPreview();
+  } catch (e) { renderRelay('Activation impossible : ' + (e && e.message || e)); }
+}
+async function relayDisable() {
+  try { await relay('/off'); } catch (_) {}
+  try { const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (s) await s.unsubscribe(); } catch (_) {}
+  S.relay.on = false; relayInfo = null; save(); buildPlan(); renderRelay(); renderSlots();
+}
+async function relayTest() {
+  renderRelay('Test lancé : verrouille l\'écran, la notification arrive dans 10 secondes.');
+  try { const d = await relay('/test', { delay: 10 }); const st = d.push && d.push.status; renderRelay(st >= 200 && st < 300 ? 'Test envoyé (accepté par le service de notifications).' : 'Échec du test : ' + JSON.stringify(d.push || d)); syncNow(); }
+  catch (e) { renderRelay('Test impossible : relais injoignable.'); }
 }
 
 // ---- Rendu
@@ -264,5 +317,8 @@ function bind() {
 }
 bind(); renderDash(); renderPreview(); setInterval(renderPreview, 30000);
 bindSlots(); if (S.plan.day !== today()) buildPlan(); renderSlots(); setInterval(planTick, 3000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) planTick(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { planTick(); syncNow(); } });
+$('#relayOn').addEventListener('click', relayEnable); $('#relayOff').addEventListener('click', relayDisable); $('#relayTest').addEventListener('click', relayTest);
+renderRelay(); syncNow();
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.order) addRemote(e.data); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -77,7 +77,7 @@
       <label>Rythme<select id="slPacing"><option value="variable">Par rafales</option><option value="linear">Régulier</option></select></label>
       <button class="ghost" id="slAdd">Ajouter le créneau</button>
     </div>
-    <p class="hint">Sessions et créneaux tournent tant que l'app est ouverte : sans relais push, l'iPhone coupe les notifications quand l'app est fermée.</p>
+    <p class="hint" id="slotHint"></p>
   </section>
 
   <!-- RÉGLAGES -->
@@ -98,6 +98,14 @@
       <label class="check"><input type="checkbox" data-key="vibrate">Vibration (si l'appareil le permet)</label>
       <button class="ghost" id="btnPerm">Autoriser les notifications système</button>
       <p class="hint" id="permState"></p>
+    </div>
+    <h3>Notifications app fermée</h3>
+    <div class="card form">
+      <p class="hint" id="relayState"></p>
+      <button class="cta" id="relayOn">Activer le relais</button>
+      <button class="ghost" id="relayTest">Envoyer un test dans 10 s</button>
+      <button class="ghost danger" id="relayOff">Désactiver le relais</button>
+      <p class="hint">Le relais reçoit seulement tes créneaux, tes textes et tes montants de simulation. App fermée, l'iPhone joue son propre son.</p>
     </div>
     <h3>Boutique</h3>
     <div class="card form">
