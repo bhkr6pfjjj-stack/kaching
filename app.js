@@ -185,12 +185,12 @@ function bindSlots() {
 }
 
 // ---- Relais push (notifications app fermée)
-const relayOn = () => !!(RELAY_URL && S.relay && S.relay.on && S.relay.id);
+function relayOn() { return !!(RELAY_URL && S.relay && S.relay.on && S.relay.id); }
 async function relay(path, extra) {
   const r = await fetch(RELAY_URL + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ id: S.relay.id }, extra)) });
   return r.json();
 }
-const relayCfg = () => ({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone, store: S.store, currency: S.currency, min: S.min, max: S.max, psy: S.psy, next: S.next, title: S.title, body: S.body, slots: S.slots });
+function relayCfg() { return ({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone, store: S.store, currency: S.currency, min: S.min, max: S.max, psy: S.psy, next: S.next, title: S.title, body: S.body, slots: S.slots }); }
 function syncSoon() { if (!relayOn()) return; clearTimeout(syncT); syncT = setTimeout(() => syncNow(), 1200); }
 async function syncNow(sub) { if (!relayOn()) return; try { merge(await relay('/sync', { cfg: relayCfg(), sub })); } catch (_) { relayInfo = null; renderRelay('Relais injoignable (pas de réseau ?).'); } }
 function merge(d) {
