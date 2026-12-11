@@ -18,6 +18,7 @@ export default {
 const NAMES = ['Camille D.', 'Sarah M.', 'Inès B.', 'Léa R.', 'Nora K.', 'Julie P.', 'Emma L.', 'Yasmine A.', 'Chloé T.', 'Manon G.', 'Sofia H.', 'Lina F.'];
 const CITIES = ['Paris', 'Lyon', 'Marseille', 'Lille', 'Bordeaux', 'Nantes', 'Toulouse', 'Bruxelles', 'Genève', 'Montréal', 'Strasbourg', 'Nice'];
 const pick = a => a[Math.floor(Math.random() * a.length)];
+const FG_MS = 8000; // durée de validité du signal « app ouverte »
 const hm = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
 
 function local(ms, tz) { // jour, jour de semaine (0 = lundi) et minuit local, dans le fuseau de l'appareil
@@ -47,7 +48,8 @@ export class Relay {
   }
   async wake(items, L, now) {
     const active = (await this.s.get('cfg'))?.slots?.some(s => s.on), sess = (await this.s.get('sess')) || [];
-    const first = Math.min(items.length ? items[0] : Infinity, sess.length ? sess[0] : Infinity);
+    const pend = (await this.s.get('pending')) || [];
+    const first = Math.min(items.length ? items[0] : Infinity, sess.length ? sess[0] : Infinity, pend.length ? pend[0].order.t + FG_MS + 500 : Infinity);
     if (first < Infinity) await this.s.setAlarm(Math.max(now + 200, first));
     else if (active) await this.s.setAlarm(L.midnight + 86400000 + 5000); // demain : nouveau tirage
     else await this.s.deleteAlarm();
@@ -65,22 +67,36 @@ export class Relay {
     return String(tpl || '').slice(0, 300).replace(/\{boutique\}/g, cfg.store).replace(/\{montant\}/g, money(o.amount, cfg.currency))
       .replace(/\{numero\}/g, o.num).replace(/\{articles\}/g, o.items + (o.items > 1 ? ' articles' : ' article')).replace(/\{client\}/g, o.client).replace(/\{ville\}/g, o.city);
   }
-  async send(cfg) {
+  async record(o, cfg) {
+    const day = local(o.t, cfg.tz).day; let sent = (await this.s.get('sent')) || { day, orders: [] };
+    if (sent.day !== day) sent = { day, orders: [] };
+    sent.orders.push(o); sent.orders = sent.orders.slice(-500); await this.s.put('sent', sent);
+  }
+  async push(p, cfg) { // envoi par le service de notifications (app fermée ou écran verrouillé)
     const sub = await this.s.get('sub'); if (!sub) return { status: 0, text: 'pas d\'abonnement' };
-    const o = await this.order(cfg);
-    const r = await sendPush(sub, { title: this.fill(cfg.title, o, cfg), body: this.fill(cfg.body, o, cfg), order: o }, this.env);
+    const r = await sendPush(sub, p, this.env);
     if (r.status === 404 || r.status === 410) await this.s.delete('sub'); // abonnement expiré
-    if (r.status >= 200 && r.status < 300) {
-      const day = local(o.t, cfg.tz).day; let sent = (await this.s.get('sent')) || { day, orders: [] };
-      if (sent.day !== day) sent = { day, orders: [] };
-      sent.orders.push(o); sent.orders = sent.orders.slice(-500); await this.s.put('sent', sent);
-    }
+    if (r.status >= 200 && r.status < 300) await this.record(p.order, cfg);
     return r;
+  }
+  async send(cfg, force) {
+    const o = await this.order(cfg), p = { title: this.fill(cfg.title, o, cfg), body: this.fill(cfg.body, o, cfg), order: o };
+    // App ouverte à l'écran (signal de vie récent) : on la laisse afficher elle-même, avec son icône et son son.
+    if (!force && Date.now() - ((await this.s.get('fg')) || 0) < FG_MS) {
+      const q = (await this.s.get('pending')) || []; q.push(p); await this.s.put('pending', q.slice(-50)); return { status: 202, text: 'app ouverte' };
+    }
+    return this.push(p, cfg);
+  }
+  async flush(cfg, all) { // ce que l'app n'est pas venue chercher part en notification classique
+    const q = (await this.s.get('pending')) || [], now = Date.now(), keep = [];
+    for (const p of q) { if (all || now - p.order.t > FG_MS) await this.push(p, cfg); else keep.push(p); }
+    await this.s.put('pending', keep); return keep;
   }
   async alarm() {
     const cfg = await this.s.get('cfg'); if (!cfg) return;
     const now = Date.now(), L = local(now, cfg.tz); let plan = (await this.s.get('plan')) || { day: '', items: [] };
     if (plan.day !== L.day) { await this.plan(cfg, now); plan = await this.s.get('plan'); }
+    await this.flush(cfg, false);
     const sess = (await this.s.get('sess')) || []; let fired = 0;
     for (const list of [sess, plan.items]) while (list.length && list[0] <= now && fired < 5) { const t = list.shift(); if (now - t < 300000) { await this.send(cfg); fired++; } }
     await this.s.put('plan', plan); await this.s.put('sess', sess); await this.wake(plan.items, L, Date.now());
@@ -104,10 +120,18 @@ export class Relay {
       await this.s.put('sess', sess);
       await this.wake(((await this.s.get('plan')) || { items: [] }).items, local(now, cfg.tz), now);
       return json({ ok: true, session: sess.length });
+    } else if (path === '/fg') { // l'app est ouverte : elle récupère ce qui l'attend
+      await this.s.put('fg', now);
+      const q = (await this.s.get('pending')) || [], cfg = await this.s.get('cfg');
+      if (q.length) { await this.s.put('pending', []); if (cfg) for (const p of q) await this.record(p.order, cfg); }
+      return json({ ok: true, items: q });
+    } else if (path === '/bg') { // l'app passe en arrière-plan ou l'écran se verrouille
+      await this.s.delete('fg'); const cfg = await this.s.get('cfg'); if (cfg) await this.flush(cfg, true);
+      return json({ ok: true });
     } else if (path === '/test') {
       const cfg = await this.s.get('cfg'); if (!cfg) return json({ error: 'sync' }, 400);
       if (b.delay) await new Promise(r => setTimeout(r, Math.min(20, +b.delay) * 1000));
-      return json({ push: await this.send(cfg) });
+      return json({ push: await this.send(cfg, true) });
     } else if (path === '/off') { await this.s.deleteAll(); await this.s.deleteAlarm(); return json({ ok: true }); }
     else if (path !== '/orders') return json({ error: 'route' }, 404);
     const cfg = await this.s.get('cfg'), plan = (await this.s.get('plan')) || { items: [] }, sent = await this.s.get('sent');

@@ -87,9 +87,6 @@ function fire() {
   play();
   if (S.vibrate && navigator.vibrate) navigator.vibrate(120);
   banner(title, body);
-  if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
-    navigator.serviceWorker.ready.then(r => r.showNotification(title, { body, icon: icon(), tag: 'o' + o.num })).catch(() => {});
-  }
   renderDash(true);
 }
 function banner(title, body) {
@@ -117,7 +114,7 @@ function startSession() {
   const { total, times } = schedule(); let done = 0;
   endAt = Date.now() + total;
   const viaRelay = relayOn(), n0 = S.orders.length;
-  if (viaRelay) relay('/session', { cfg: relayCfg(), times }).catch(() => { stopSession(); $('#status').textContent = 'Relais injoignable : session non lancée.'; });
+  if (viaRelay) relay('/fg').catch(() => {}).then(() => relay('/session', { cfg: relayCfg(), times })).catch(() => { stopSession(); $('#status').textContent = 'Relais injoignable : session non lancée.'; });
   else timers = times.map(t => setTimeout(() => { fire(); done++; }, t));
   timers.push(setTimeout(stopSession, total + 500));
   tick = setInterval(() => { const s = Math.max(0, Math.round((endAt - Date.now()) / 1000)); if (viaRelay) done = Math.min(times.length, S.orders.length - n0); $('#status').textContent = (viaRelay ? 'Via le relais, tu peux verrouiller l\'écran · ' : '') + done + ' / ' + times.length + ' envoyées · reste ' + Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s'; }, 500);
@@ -225,9 +222,12 @@ async function relayEnable() {
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(VAPID_PUB) });
     if (!S.relay.id) S.relay.id = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    S.relay.on = true; localStorage.setItem(KEY, JSON.stringify(S)); await syncNow(sub.toJSON()); renderRelay(); renderPreview();
+    S.relay.on = true; localStorage.setItem(KEY, JSON.stringify(S)); await syncNow(sub.toJSON()); heartbeat(); renderRelay(); renderPreview();
   } catch (e) { renderRelay('Activation impossible : ' + (e && e.message || e)); }
 }
+// Signal de vie : tant que l'app est à l'écran, le relais lui confie les notifications (icône et son importés).
+function heartbeat() { if (!relayOn() || document.hidden) return; relay('/fg').then(d => (d.items || []).forEach(addRemote)).catch(() => {}); }
+function goBackground() { if (!relayOn()) return; try { fetch(RELAY_URL + '/bg', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: S.relay.id }) }); } catch (_) {} }
 async function relayDisable() {
   try { await relay('/off'); } catch (_) {}
   try { const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (s) await s.unsubscribe(); } catch (_) {}
@@ -334,7 +334,8 @@ function bind() {
 }
 bind(); renderDash(); renderPreview(); setInterval(renderPreview, 30000);
 bindSlots(); if (S.plan.day !== today()) buildPlan(); renderSlots(); setInterval(planTick, 3000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { planTick(); syncNow(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) goBackground(); else { planTick(); heartbeat(); syncNow(); } });
+window.addEventListener('pagehide', goBackground); setInterval(heartbeat, 3000); heartbeat();
 $('#relayOn').addEventListener('click', relayEnable); $('#relayOff').addEventListener('click', relayDisable); $('#relayTest').addEventListener('click', relayTest);
 renderRelay(); syncNow();
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.order) addRemote(e.data); });
