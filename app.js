@@ -209,7 +209,7 @@ function merge(d) {
 }
 function addRemote(d) { // notification du relais reçue pendant que l'app est ouverte
   const o = d.order; if (!o || S.orders.some(x => x.rid === o.rid)) return;
-  S.orders.unshift(o); S.next = Math.max(+S.next || 1, o.num + 1); if (relayInfo && relayInfo.left) relayInfo.left--; save(); play(); renderDash(true); renderSlots();
+  S.orders.unshift(o); S.next = Math.max(+S.next || 1, o.num + 1); if (relayInfo && relayInfo.left) relayInfo.left--; save(); play(); if (S.vibrate && navigator.vibrate) navigator.vibrate(120); banner(d.title || fill(S.title, o), d.body || fill(S.body, o)); renderDash(true); renderSlots();
 }
 function renderRelay(msg) {
   const on = relayOn();
